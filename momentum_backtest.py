@@ -11,21 +11,21 @@ bench_file = "dow_bloomberg_sheet4_Benchmarks.csv"
 FF_FILE = "F-F_Research_Data_Factors.csv"
 MOM_FILE = "F-F_Momentum_Factor.csv"
 
-# project configurations
-WEIGHTING = "equal"   # "equal" = 1/10 each, "price" = Dow-style (bigger share price = bigger weight)
-TOP_N = 10            # stocks to hold
-LOOKBACK, SKIP = 12, 1  # momentum = return from t-12 to t-1 (skips the most recent month)
-COST = 0.00045        # 4.5 bps per $1 traded (two-sided turnover = sum of |weight changes|)
-RISK_ADJUSTED = True  # rank by momentum / volatility (divide, not multiply)
-TREND_FILTER = False  # hold cash when the Dow is below its 10-month average
-SPLIT = "2020-01"     # results are also shown before / after this month
-MARKET = "DJITR"      # benchmark column used as "the market" for alpha and beta
-MTUM = "MTUM"         # MTUM column in the benchmarks sheet (None to skip)
-RISK_FREE = 0.02      # yearly cash return, used only if the French RF column is missing
-MC_YEARS, MC_SIMS, MC_BLOCK, MC_SEED = 10, 10000, 6, 42      # Monte Carlo forward test
+# parameters configurations
+WEIGHTING = "equal"
+TOP_N = 10
+LOOKBACK, SKIP = 12, 1
+COST = 0.00045
+RISK_ADJUSTED = True
+TREND_FILTER = False
+SPLIT = "2020-01"
+MARKET = "DJITR"
+MTUM = "MTUM"
+RISK_FREE = 0.02
+MC_YEARS, MC_SIMS, MC_BLOCK, MC_SEED = 10, 10000, 6, 42
 FACTORS = ["Mkt-RF", "SMB", "HML", "UMD"]
 
-# approximate sectors (hand-entered: check against Bloomberg); anything missing shows up as "Other"
+# sectors (entered/divided up by us)
 SECTORS = {t: s for s, ts in {
     "Materials": "AA DD DOW SHW 1715651D", "Financials": "AIG AXP BAC C GS JPM TRV V",
     "Industrials": "BA CAT GE HON MMM RTX UTX", "Energy": "CVX XOM 9666655D", "Comm Services": "DIS T VZ GOOGL",
@@ -40,14 +40,14 @@ def show(title, df, nd=3):
     print(f"\n{title}\n{df.round(nd).to_string()}")
 
 
-# fixes ticker issues
+# fixes ticker issues (ie. when a stock has two different tickers)
 def root(ticker):
     """same company can appear under different exchange codes: keep just the base ticker"""
     return str(ticker).replace(" Equity", "").replace(" Index", "").split()[0]
 
 # processes level data
 def read_levels(path, header_row, first_row):
-    """Bloomberg sheet export: pairs of columns (date, level) under a ticker name -> month x ticker table"""
+    """bloomberg sheet exported pairs of columns (date, level) under a ticker name, so this gets month x ticker table"""
     raw = pd.read_csv(path, header=None, dtype=str)
     out = {}
     for c in range(1, raw.shape[1] - 1, 2):
@@ -65,14 +65,14 @@ def read_levels(path, header_row, first_row):
 
 
 def read_french(path, names):
-    """Ken French monthly CSV (YYYYMM rows, in percent); the annual table at the bottom is ignored"""
+    """french monthly csv (yyyy/mm rows, in percent); the annual table at the bottom is ignored"""
     rows = []
     for line in open(path, errors="ignore"):
         p = [x.strip() for x in line.split(",")]
         if len(p) > len(names) and len(p[0]) == 6 and p[0].isdigit():
             vals = [float(x) / 100 for x in p[1:len(names) + 1]]
             rows.append([pd.Period(year=int(p[0][:4]), month=int(p[0][4:]), freq="M")]
-                        + [np.nan if v <= -0.99 else v for v in vals])      # -99.99 means missing
+                        + [np.nan if v <= -0.99 else v for v in vals])
     return pd.DataFrame(rows, columns=["month"] + names).set_index("month")
 
 
@@ -134,10 +134,9 @@ def backtest(weighting):
             if len(level) == 10 and level.iloc[-1] < level.mean():
                 w = pd.Series(dtype=float)
 
-        # turnover = target weights vs the weights actually held before rebalancing (after price drift)
         turnover = sum(abs(w.get(t, 0) - old_w.get(t, 0)) for t in set(w.index) | set(old_w))
         r_next = returns.iloc[i + 1].reindex(w.index).fillna(0)
-        part = w * r_next                                         # each stock's contribution
+        part = w * r_next
         gross = part.sum()
         old_w = (w * (1 + r_next) / (1 + gross)).to_dict() if len(w) else {}
 
@@ -244,7 +243,7 @@ if mtum is not None and mtum.notna().any():
 elif MTUM:
     print(f"\nNOTE: no '{MTUM}' column in the benchmarks sheet, MTUM comparison skipped.")
 
-if ff is not None:                                   # does the strategy actually load on momentum?
+if ff is not None:
     out = {}
     for name, r in {**series, LABELS["gross"]: all_["gross"]}.items():
         d = pd.concat([r.rename("r"), ff], axis=1, join="inner").dropna()
@@ -294,7 +293,8 @@ print(f"\nForward test: {MC_SIMS} block-bootstrap paths ({MC_BLOCK}-month blocks
 print("  (The bootstrap reuses past months, so it assumes the future resembles the past and cannot capture a new regime.)")
 
 
-# figure generation
+# figure generation with matplotlib
+
 C = {"net": "#1f77b4", "dow_ew": "#8c8c8c"}
 def plain_log(ax):
     """log y-axis with plain $ labels (e.g. $2, $5, $10) instead of 10^x notation"""
